@@ -5,6 +5,18 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.0.0/).
 
 ---
 
+## [2.6.2] — 2026-12-28
+
+### Corretto
+- **Tocchi rapidi su + e −**: ogni tocco inviava la quantità finale calcolata su quella vista a schermo, quindi due tocchi ravvicinati (o due telefoni) ne perdevano uno. Ora si invia la variazione (`POST /api/prodotti/<id>/variazione`) e il server la somma in una sola transazione. Vale anche per «Annulla», «Consuma», «Aggiungi», la scansione di un prodotto già presente e i pulsanti delle notifiche.
+- **Scadenza non valida**: il server rispondeva errore 500 ma aveva già salvato il prodotto, e riprovando nasceva un doppione. Ora risponde 400 e non scrive niente.
+- **Foto sostituita**: il file aveva sempre lo stesso nome e il browser mostrava la foto vecchia, tenuta in cache per un anno. Ora il nome cambia con il contenuto; se la foto nuova non è leggibile resta quella di prima. Le foto già salvate restano dove sono.
+- **«Prodotto aggiornato!» anche quando il server rifiutava la modifica**: ora compare un errore. Lo stesso per l'eliminazione e per le azioni su più prodotti.
+- **Statistiche di spreco**: eliminare un prodotto già finito non conta più come spreco, nemmeno per le eliminazioni passate.
+- **Immagini per la finestra «Installa app»**: i due file non erano PNG validi. Rifatti con dati di esempio.
+
+---
+
 ## [2.6.1] — 2026-11-12
 
 ### Corretto

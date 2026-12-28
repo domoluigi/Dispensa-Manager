@@ -363,8 +363,8 @@ def unban_ip(ip):
 
 # ── Backup / Restore ──────────────────────────────────────────────────────────
 
-# Immagini prodotto (/dispensa-images/<id>.<ext>): salvate nel JSON in base64 e ripristinate con i dati
-RE_IMMAGINE = re.compile(r"^\d+\.(jpg|png|webp)$")
+# Immagini prodotto (/dispensa-images/<id>-<impronta>.<ext>, <id>.<ext> prima della 2.6.2): salvate nel JSON in base64 e ripristinate con i dati
+RE_IMMAGINE = re.compile(r"^\d+(-[0-9a-f]{8})?\.(jpg|png|webp)$")
 MAX_IMMAGINE_BYTES = 5 * 1024 * 1024
 _MAGIC = {"jpg": (b"\xff\xd8\xff",), "png": (b"\x89PNG\r\n\x1a\n",), "webp": (b"RIFF",)}
 

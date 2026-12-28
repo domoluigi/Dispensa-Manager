@@ -256,7 +256,7 @@ async function _eseguiUndo() {
   const fn = _undoFn; _undoFn = null;
   if (_undoTimer) { clearTimeout(_undoTimer); _undoTimer = null; }
   document.getElementById('toast').classList.remove('show', 'with-undo');
-  await fn(); toast('Annullato ✓');
+  try { await fn(); toast('Annullato ✓'); } catch(e) { toast('Annullamento non riuscito'); }
 }
 
 async function caricaInventario() {
@@ -330,33 +330,38 @@ function cercaNellaDispensa(ean) {
   else toast('Prodotto non trovato in dispensa');
 }
 
-async function consumaRapido(id, qtyAttuali) {
-  const nuova = Math.max(0, qtyAttuali - 1);
-  await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({quantita: nuova}) });
-  const p = prodottiCache.find(x => x.id === id);
-  if (p) p.quantita = nuova;
-  applicaFiltroSort();
-  toastUndo('−1', async () => {
-    await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({quantita: qtyAttuali, _skip_log: true}) });
-    const p2 = prodottiCache.find(x => x.id === id);
-    if (p2) p2.quantita = qtyAttuali;
-    applicaFiltroSort();
-  });
+// Legge la risposta e solleva se il server ha rifiutato: fetch da solo fallisce soltanto senza rete.
+async function esitoOk(r) {
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Errore ' + r.status);
+  return d;
 }
 
-async function aggiungiRapido(id, qtyAttuali) {
-  const nuova = qtyAttuali + 1;
-  await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({quantita: nuova}) });
-  const p = prodottiCache.find(x => x.id === id);
-  if (p) p.quantita = nuova;
-  applicaFiltroSort();
-  toastUndo('+1', async () => {
-    await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({quantita: qtyAttuali, _skip_log: true}) });
-    const p2 = prodottiCache.find(x => x.id === id);
-    if (p2) p2.quantita = qtyAttuali;
+// Le variazioni partono una alla volta e dicono «+1» o «−1», non la quantita' finale: i tocchi rapidi contano tutti.
+let _codaVariazioni = Promise.resolve();
+function variaQuantita(id, delta, skipLog = false) {
+  const invio = _codaVariazioni.then(async () => {
+    const d = await esitoOk(await apiFetch(`${API_BASE()}/api/prodotti/${id}/variazione`, {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ delta, _skip_log: skipLog })
+    }));
+    const p = prodottiCache.find(x => x.id === id);
+    if (p) p.quantita = d.quantita;
     applicaFiltroSort();
+    return d;
   });
+  _codaVariazioni = invio.catch(() => {});
+  return invio;
 }
+
+async function variaConAnnulla(id, delta) {
+  try {
+    const { variazione } = await variaQuantita(id, delta);
+    if (!variazione) return;
+    toastUndo((variazione > 0 ? '+' : '−') + Math.abs(variazione), async () => { await variaQuantita(id, -variazione, true); });
+  } catch(e) { toast('Quantità non aggiornata. Riprova.'); }
+}
+function consumaRapido(id) { return variaConAnnulla(id, -1); }
+function aggiungiRapido(id) { return variaConAnnulla(id, 1); }
 
 function apriModifica(id) {
   const p = prodottiCache.find(x => x.id === id);
@@ -395,9 +400,9 @@ async function salvaModifica() {
     prezzo: prezzo === '' ? null : parseFloat(prezzo),
   };
   try {
-    await apiFetch(`${API_BASE()}/api/prodotti/${modProdottoId}`, {
+    await esitoOk(await apiFetch(`${API_BASE()}/api/prodotti/${modProdottoId}`, {
       method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
-    });
+    }));
     toast('Prodotto aggiornato!');
     showScreen('screen-inventario');
   } catch(e) { toast('Errore salvataggio. Riprova.'); }
@@ -496,9 +501,9 @@ function renderInventario(attivi, esauriti) {
           ${badgeHtml}${badgeDieta(p)}
         </div>
         <div class="prod-actions" onclick="event.stopPropagation()">
-          <div class="quick-btn" onclick="consumaRapido(${p.id},${p.quantita})">−</div>
+          <div class="quick-btn" onclick="consumaRapido(${p.id})">−</div>
           <div class="prod-qty">×${p.quantita}</div>
-          <div class="quick-btn" onclick="aggiungiRapido(${p.id},${p.quantita})">+</div>
+          <div class="quick-btn" onclick="aggiungiRapido(${p.id})">+</div>
         </div>
       </div>`;
     });
@@ -524,7 +529,7 @@ function renderInventario(attivi, esauriti) {
           <div class="prod-meta">${p.marca ? esc(p.marca) + ' · ' : ''}${esc(p.posizione || 'Dispensa')}</div>
         </div>
         <div class="prod-actions" onclick="event.stopPropagation()">
-          <div class="quick-btn" onclick="aggiungiRapido(${p.id},0)">+</div>
+          <div class="quick-btn" onclick="aggiungiRapido(${p.id})">+</div>
         </div>
       </div>`;
     });
@@ -617,7 +622,7 @@ async function bulkMoveTo(posizione) {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ ids, action: 'set_posizione', value: posizione })
     });
-    const data = await r.json();
+    const data = await esitoOk(r);
     toast(`✅ ${data.affected} prodotti spostati in ${posizione}`);
     exitBulkMode(); caricaInventario();
   } catch(e) { toast('Errore'); }
@@ -639,7 +644,7 @@ async function confirmExtendScadenza() {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ ids, action: 'extend_scadenza', value: giorni })
     });
-    const data = await r.json();
+    const data = await esitoOk(r);
     toast(`✅ ${data.affected} scadenze estese di ${giorni} giorni`);
     exitBulkMode(); caricaInventario();
   } catch(e) { toast('Errore'); }
@@ -653,7 +658,7 @@ function bulkDelete() {
   apiFetch(`${API_BASE()}/api/prodotti/bulk`, {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({ ids, action: 'delete' })
-  }).then(r => r.json()).then(data => {
+  }).then(esitoOk).then(data => {
     toast(`🗑️ ${data.affected} prodotti eliminati`);
     exitBulkMode(); caricaInventario();
   }).catch(() => toast('Errore'));
@@ -713,7 +718,7 @@ function apriDettaglio(id) {
     + renderDietaDettaglio(p) + renderNutriments(p)
     + '<div class="card card-body" style="margin-top:8px;"><div style="font-size:13px;color:var(--muted);margin-bottom:10px;">Quantità da aggiornare</div>'
     + '<div class="qty-row" style="margin-bottom:12px;"><div class="qty-btn" onclick="cambiaQtyDet(-1)">−</div><div class="qty-val" id="det-qty-delta">1</div><div class="qty-btn" onclick="cambiaQtyDet(1)">+</div></div>'
-    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;"><button class="btn btn-secondary" onclick="consumaProdotto(' + p.id + ',' + p.quantita + ')">− Consuma</button><button class="btn btn-secondary" onclick="aggiungiQty(' + p.id + ',' + p.quantita + ')">+ Aggiungi</button></div></div>'
+    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;"><button class="btn btn-secondary" onclick="consumaProdotto(' + p.id + ')">− Consuma</button><button class="btn btn-secondary" onclick="aggiungiQty(' + p.id + ')">+ Aggiungi</button></div></div>'
     + (isEsaurito ? '' : '<button class="btn btn-secondary" style="margin-top:8px;width:100%;" onclick="segnaAperto(' + p.id + ')">📭 Aperto oggi: accorcia la scadenza</button>')
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;"><button class="btn btn-secondary" onclick="apriModifica(' + p.id + ')">✏️ Modifica</button><button class="btn btn-danger" onclick="eliminaProdotto(' + p.id + ')">🗑️ Elimina</button></div>';
   showScreen('screen-dettaglio');
@@ -724,35 +729,23 @@ function cambiaQtyDet(delta) {
   const el = document.getElementById('det-qty-delta');
   if (el) el.textContent = detQtyDelta;
 }
-async function consumaProdotto(id, qtyAttuali) {
+async function consumaProdotto(id) {
   const delta = detQtyDelta;
-  const nuova = Math.max(0, qtyAttuali - delta);
-  await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({quantita: nuova}) });
   showScreen('screen-inventario');
-  toastUndo(`−${delta}`, async () => {
-    await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({quantita: qtyAttuali, _skip_log: true}) });
-    const p = prodottiCache.find(x => x.id === id);
-    if (p) p.quantita = qtyAttuali;
-    applicaFiltroSort();
-  });
+  await variaConAnnulla(id, -delta);
 }
-async function aggiungiQty(id, qtyAttuali) {
+async function aggiungiQty(id) {
   const delta = detQtyDelta;
-  const nuova = qtyAttuali + delta;
-  await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({quantita: nuova}) });
   showScreen('screen-inventario');
-  toastUndo(`+${delta}`, async () => {
-    await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({quantita: qtyAttuali, _skip_log: true}) });
-    const p = prodottiCache.find(x => x.id === id);
-    if (p) p.quantita = qtyAttuali;
-    applicaFiltroSort();
-  });
+  await variaConAnnulla(id, delta);
 }
 async function eliminaProdotto(id) {
   if (!confirm('Eliminare questo prodotto dalla dispensa?')) return;
-  await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'DELETE' });
-  toast('Prodotto eliminato');
-  showScreen('screen-inventario');
+  try {
+    await esitoOk(await apiFetch(`${API_BASE()}/api/prodotti/${id}`, { method: 'DELETE' }));
+    toast('Prodotto eliminato');
+    showScreen('screen-inventario');
+  } catch(e) { toast('Prodotto non eliminato. Riprova.'); }
 }
 
 function avviaFotoScan() { document.getElementById('barcode-file-input').click(); }
@@ -817,13 +810,9 @@ async function aggiungiAEsistente() {
   closeModal('modal-scan-duplicato');
   if (!_scanDuplicateProdotti || _scanDuplicateProdotti.length === 0) return;
   const primo = _scanDuplicateProdotti[0];
-  const nuovaQty = primo.quantita + 1;
   try {
-    await apiFetch(`${API_BASE()}/api/prodotti/${primo.id}`, {
-      method: 'PUT', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({quantita: nuovaQty})
-    });
-    toast(`✅ ${primo.nome}: ${primo.quantita} → ${nuovaQty}`);
+    const d = await variaQuantita(primo.id, 1);
+    toast(`✅ ${primo.nome}: ${d.quantita - d.variazione} → ${d.quantita}`);
     dopoAggiunta();
   } catch(e) { toast('Errore'); }
   _scanDuplicateEan = null; _scanDuplicateProdotti = null;

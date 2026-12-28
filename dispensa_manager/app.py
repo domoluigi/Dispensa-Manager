@@ -224,8 +224,8 @@ def create_app():
     @app.route("/dispensa-images/<filename>")
     def serve_dispensa_image(filename):
         """Serve immagini prodotti da /config/dispensa/images/.
-        Cache lunga (1 anno, immutable) perché filename include ID prodotto e
-        quando si modifica il prodotto si genera un nuovo file."""
+        Cache lunga (1 anno, immutable) perché il nome contiene l'impronta
+        del contenuto: una foto sostituita ha un indirizzo nuovo (save_image_to_fs)."""
         # Path traversal protection: filename deve essere semplice
         if "/" in filename or "\\" in filename or filename.startswith("."):
             return "", 400
