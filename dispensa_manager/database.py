@@ -20,7 +20,7 @@ OPTIONS_PATH = "/data/options.json"
 IMAGES_DIR = os.path.join(os.path.dirname(DB_PATH), "dispensa", "images")
 BACKUPS_DIR = os.path.join(os.path.dirname(DB_PATH), "dispensa", "backups")
 
-APP_VERSION = "2.6.2"
+APP_VERSION = "2.6.3"
 SCHEMA_VERSION = 11
 
 

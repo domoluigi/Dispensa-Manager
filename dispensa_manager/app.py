@@ -112,6 +112,35 @@ def _auto_backup_loop():
         time.sleep(AUTO_BACKUP_CHECK_INTERVAL_SECONDS)
 
 
+CERT_CHECK_SECONDS = 3600
+
+
+def _firma_certificato(cert, key):
+    return tuple((st.st_mtime_ns, st.st_size) for st in (os.stat(cert), os.stat(key)))
+
+
+def _ricarica_certificato(server, cert, key, firma):
+    """Se i file sono cambiati (rinnovo) le connessioni nuove usano il certificato nuovo; quelle aperte continuano.
+    Ritorna la firma in uso: se i file non sono leggibili o non combaciano resta la vecchia e si riprova."""
+    from cheroot.ssl.builtin import BuiltinSSLAdapter
+    try:
+        nuova = _firma_certificato(cert, key)
+        if nuova == firma:
+            return firma
+        server.ssl_adapter = BuiltinSSLAdapter(cert, key)      # solleva se certificato e chiave non combaciano
+    except Exception as e:
+        logger.warning("Certificato HTTPS non ricaricato, resta quello in uso: %s", e)
+        return firma
+    logger.info("Certificato HTTPS rinnovato e ricaricato (%s)", os.path.basename(cert))
+    return nuova
+
+
+def _sorveglia_certificato(server, cert, key, firma):
+    while True:
+        time.sleep(CERT_CHECK_SECONDS)
+        firma = _ricarica_certificato(server, cert, key, firma)
+
+
 def _start_https(app):
     """v2.0.20: HTTPS in LAN sulla porta 5443 con il certificato di /ssl.
     Serve alla fotocamera: il browser concede getUserMedia solo in un
@@ -126,8 +155,10 @@ def _start_https(app):
     from cheroot import wsgi
     from cheroot.ssl.builtin import BuiltinSSLAdapter
     server = wsgi.Server(("0.0.0.0", 5443), app, numthreads=8, server_name="Dispensa")
+    firma = _firma_certificato(cert, key)       # prima di leggerli: un rinnovo in questo istante si vede al giro dopo
     server.ssl_adapter = BuiltinSSLAdapter(cert, key)
     threading.Thread(target=server.start, daemon=True).start()
+    threading.Thread(target=_sorveglia_certificato, args=(server, cert, key, firma), daemon=True).start()
     logger.info("HTTPS attivo sulla porta 5443 (%s)", os.path.basename(cert))
 
 
