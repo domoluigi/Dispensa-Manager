@@ -5,6 +5,15 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.0.0/).
 
 ---
 
+## [2.6.3] — 2026-12-28
+
+### Corretto
+- **Foto invisibili aprendo Dispensa dal menu di Home Assistant**: l'indirizzo delle foto scattate da te partiva dalla radice del sito e lì risponde Home Assistant, non Dispensa. Ora segue il percorso da cui è aperta l'app, nel dettaglio del prodotto e nella conferma dopo la scansione. Le foto salvate non cambiano.
+- **Tasto Indietro**: chiudeva l'app da qualunque schermata. Ora chiude la finestra aperta, poi la selezione multipla, poi torna alla schermata precedente (dalla modifica al dettaglio, dalla conferma alla fotocamera, dalle altre schede all'inventario). Dall'inventario esce come prima.
+- **Certificato HTTPS rinnovato**: veniva letto solo al riavvio dell'add-on, quindi alla scadenza la porta 5443 avrebbe continuato a usare quello vecchio. Ora si ricontrolla ogni ora e si sostituisce senza interrompere niente; se i file nuovi non sono validi resta quello in uso.
+
+---
+
 ## [2.6.2] — 2026-12-28
 
 ### Corretto

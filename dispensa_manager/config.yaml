@@ -1,5 +1,5 @@
 name: Dispensa Manager
-version: "2.6.2"
+version: "2.6.3"
 slug: dispensa_manager
 description: Gestione dispensa con barcode scanner, scadenze, lista spesa e autenticazione utenti.
 url: https://github.com/domoluigi/Dispensa-Manager
@@ -50,6 +50,6 @@ schema:
 # Le altre impostazioni si modificano dal pannello Admin dell'app.
 # La chiave JWT viene generata al primo avvio e conservata nel DB (dalla 2.0.21 non e' piu' un'opzione).
 # ssl: true avvia anche HTTPS sulla porta 5443 con certfile/keyfile presi da /ssl
-# (es. il certificato dell'add-on Let's Encrypt). Riavviare dopo un rinnovo.
+# (es. il certificato dell'add-on Let's Encrypt). Un rinnovo viene riletto da solo entro un'ora.
 # telegram_token e' di tipo password (mascherato nel form).
 # Consigliato: telegram_token: "!secret nome_chiave" per tenerlo in secrets.yaml.

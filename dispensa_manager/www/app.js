@@ -16,8 +16,11 @@ function esc(v) {
 }
 // Argomento stringa sicuro dentro un attributo onclick="fn(...)".
 function jsArg(v) { return esc(JSON.stringify(String(v ?? ''))); }
+// Le foto locali sono salvate come /dispensa-images/...: dal menu di Home Assistant l'app sta sotto un altro
+// percorso (Ingress) e senza prefisso il browser le chiederebbe a Home Assistant.
+function urlFoto(u) { const s = String(u ?? '').trim(); return s.startsWith('/dispensa-images/') ? API_BASE() + s : s; }
 // URL immagine: solo http(s) o percorsi relativi, mai javascript:/data:.
-function safeUrl(u) { const s = String(u ?? '').trim(); return /^(https?:\/\/|\/)/i.test(s) ? esc(s) : ''; }
+function safeUrl(u) { const s = urlFoto(u); return /^(https?:\/\/|\/)/i.test(s) ? esc(s) : ''; }
 
 function getAccessToken() { return localStorage.getItem(AUTH_KEY) || ''; }
 function getRefreshToken() { return localStorage.getItem(REFRESH_KEY) || ''; }
@@ -207,7 +210,74 @@ function aggiornaTabBar(id) {
   bar.querySelectorAll('.tab').forEach(t => { t.classList.toggle('active', t.dataset.tab === attiva); if (t.dataset.tab === attiva) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); });
 }
 
+// ── Tasto Indietro (cronologia del browser) ──────────────────────────────────
+// Ogni livello aperto sopra l'inventario (schermata, finestra, selezione multipla) vale un passo di cronologia.
+// L'interfaccia comanda e la cronologia la insegue: chi apre o chiude qualcosa non deve occuparsene.
+const HOME = 'screen-inventario';
+const SCHEDE = ['screen-scan', 'screen-spesa', 'screen-statistiche', 'screen-impostazioni', 'screen-admin'];
+let _pila = [];                 // schermate aperte sopra l'inventario
+let _storiaAttesa = null;       // un history.go() nostro e' in corso
+let _storiaInCoda = false;
+
+function finestraAperta() {
+  if (document.getElementById('ocr-modal').style.display === 'flex') return 'ocr-modal';
+  const aperte = document.querySelectorAll('.modal-overlay:not(.hidden)');
+  return aperte.length ? aperte[aperte.length - 1].id : null;
+}
+function livelliAperti() {
+  const ocr = document.getElementById('ocr-modal').style.display === 'flex' ? 1 : 0;
+  return _pila.length + (bulkMode ? 1 : 0) + ocr + document.querySelectorAll('.modal-overlay:not(.hidden)').length;
+}
+function passoStoria() { return (history.state && history.state.livello) || 0; }
+
+// Rimandata a fine evento: "inventario, poi dettaglio" nello stesso istante e' un solo spostamento.
+function allineaStoria() {
+  if (_storiaInCoda) return;
+  _storiaInCoda = true;
+  queueMicrotask(() => {
+    _storiaInCoda = false;
+    if (_storiaAttesa) return;
+    const voluti = livelliAperti();
+    let n = passoStoria();
+    if (n > voluti) {
+      _storiaAttesa = setTimeout(() => { _storiaAttesa = null; }, 1000);
+      history.go(voluti - n);
+    } else while (n < voluti) history.pushState({ livello: ++n }, '');
+  });
+}
+
+function segnaSchermata(id) {
+  const i = _pila.indexOf(id);
+  if (id === HOME) _pila = [];
+  else if (i >= 0) _pila = _pila.slice(0, i + 1);
+  else if (SCHEDE.includes(id)) _pila = [id];
+  else _pila = [..._pila, id];
+  allineaStoria();
+}
+
+function tornaIndietro() {
+  if (_storiaAttesa) { clearTimeout(_storiaAttesa); _storiaAttesa = null; allineaStoria(); return; }
+  const n = passoStoria();
+  let schermata = false;
+  while (livelliAperti() > n) {
+    const finestra = finestraAperta();
+    if (finestra === 'ocr-modal') chiudiOCR();
+    else if (finestra) closeModal(finestra);
+    else if (bulkMode) exitBulkMode();
+    else { _pila = _pila.slice(0, -1); schermata = true; }
+  }
+  if (schermata) showScreen(_pila[_pila.length - 1] || HOME);
+  allineaStoria();
+}
+window.addEventListener('popstate', tornaIndietro);
+
+// Finestre e selezione multipla si aprono da molti punti: si osserva il risultato sulla pagina.
+const _osservaFinestre = new MutationObserver(allineaStoria);
+document.querySelectorAll('.modal-overlay, #ocr-modal').forEach(el => _osservaFinestre.observe(el, { attributes: true, attributeFilter: ['class', 'style'] }));
+_osservaFinestre.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
 function showScreen(id) {
+  segnaSchermata(id);
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById(id).classList.add('active');
   aggiornaTabBar(id);
@@ -864,7 +934,7 @@ function apriConferma(prodotto) {
   document.getElementById('conf-posizione').value = posizione;
   _posManuale = false;
   const img = document.getElementById('conf-img');
-  if (prodotto.immagine_url) { img.src = prodotto.immagine_url; img.style.display = 'block'; }
+  if (prodotto.immagine_url) { img.src = urlFoto(prodotto.immagine_url); img.style.display = 'block'; }
   else img.style.display = 'none';
   const fotoSection = document.getElementById('foto-section');
   fotoSection.style.display = prodotto.trovato ? 'none' : 'block';
@@ -1253,7 +1323,7 @@ function applyDeepLink() {
   const tab = params.get('tab');
   if (tab === 'spesa') showScreen('screen-spesa');
 }
-window.addEventListener('popstate', applyDeepLink);
+allineaStoria();        // dopo un ricaricamento la cronologia puo' avere passi di schermate non piu' aperte
 setTimeout(applyDeepLink, 800);
 
 // ── Admin panel ───────────────────────────────────────────────────────────────
