@@ -4,6 +4,7 @@ import os
 import logging
 import secrets
 import base64
+import hashlib
 import uuid
 import bcrypt
 
@@ -19,7 +20,7 @@ OPTIONS_PATH = "/data/options.json"
 IMAGES_DIR = os.path.join(os.path.dirname(DB_PATH), "dispensa", "images")
 BACKUPS_DIR = os.path.join(os.path.dirname(DB_PATH), "dispensa", "backups")
 
-APP_VERSION = "2.6.1"
+APP_VERSION = "2.6.2"
 SCHEMA_VERSION = 11
 
 
@@ -80,7 +81,8 @@ def regenerate_api_key() -> str:
 
 def save_image_to_fs(data_url: str, prodotto_id: int) -> str:
     """Decodifica una data-URL base64 e salva l'immagine su filesystem.
-    Ritorna il path relativo /dispensa-images/<id>.<ext> da salvare nel DB.
+    Ritorna il path relativo /dispensa-images/<id>-<impronta>.<ext> da salvare nel DB: il nome cambia con il
+    contenuto, perche' i browser tengono ogni immagine in cache per un anno senza richiederla.
     Se non è una data-URL, ritorna il valore originale immutato."""
     if not data_url or not data_url.startswith("data:image/"):
         return data_url
@@ -92,15 +94,24 @@ def save_image_to_fs(data_url: str, prodotto_id: int) -> str:
             ext = "png"
         elif "webp" in header.lower():
             ext = "webp"
-        filepath = os.path.join(IMAGES_DIR, f"{prodotto_id}.{ext}")
-        with open(filepath, "wb") as f:
-            f.write(base64.b64decode(b64data))
-        rel = f"/dispensa-images/{prodotto_id}.{ext}"
+        dati = base64.b64decode(b64data)
+        if not dati:
+            raise ValueError("immagine vuota")
+        nome = f"{prodotto_id}-{hashlib.sha256(dati).hexdigest()[:8]}.{ext}"
+        with open(os.path.join(IMAGES_DIR, nome), "wb") as f:
+            f.write(dati)
+        rel = f"/dispensa-images/{nome}"
         logger.info("Immagine prodotto %d salvata su FS (%d bytes)", prodotto_id, len(b64data))
         return rel
     except Exception as e:
         logger.error("Errore salvataggio immagine prodotto %d: %s", prodotto_id, e)
         return ""  # fallback: rimuove immagine corrotta
+
+
+def aggiorna_riferimenti_immagine(conn, vecchia: str, nuova: str):
+    """La foto di un prodotto e' stata sostituita: chi usava lo stesso file (altre righe, cache dei codici) segue la nuova."""
+    for tabella in ("prodotti", "barcode_cache"):
+        conn.execute(f"UPDATE {tabella} SET immagine_url=? WHERE immagine_url=?", (nuova, vecchia))
 
 
 def delete_image_from_fs(image_path: str):

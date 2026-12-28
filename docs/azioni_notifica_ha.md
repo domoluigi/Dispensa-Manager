@@ -5,7 +5,7 @@ Dalla 2.1.0 l'add-on espone due azioni pensate per le notifiche azionabili dell'
 | Azione | Endpoint | Effetto |
 |---|---|---|
 | Consumato | `POST /api/prodotti/<id>/consuma` | toglie 1 pezzo (mai sotto zero) e registra il consumo |
-| Buttato | `POST /api/prodotti/<id>/butta` | elimina il prodotto e lo conta come spreco nelle statistiche |
+| Buttato | `POST /api/prodotti/<id>/butta` | elimina il prodotto e, se restavano pezzi, lo conta come spreco nelle statistiche |
 
 Entrambe accettano l'header `x-api-key` (la chiave si legge dal pannello Admin dell'app) oppure un JWT.
 I sensori `sensor.dispensa_in_scadenza` e `sensor.dispensa_scaduti` hanno nell'attributo `prodotti` un

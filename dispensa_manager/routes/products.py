@@ -14,7 +14,7 @@ import requests as http_requests
 
 from database import (
     get_db, get_setting, get_ha_option, APP_VERSION, riscansione_attiva,
-    save_image_to_fs, delete_image_from_fs,
+    save_image_to_fs, delete_image_from_fs, aggiorna_riferimenti_immagine,
 )
 from auth import api_key_or_jwt
 from notifiche import invia_telegram, invia_a_chat, chat_ids, md_esc
@@ -41,6 +41,18 @@ def _intero(valore, default, minimo=None, massimo=None):
     if massimo is not None and n > massimo:
         return default
     return n
+
+
+def _data_iso(valore):
+    """Scadenza come AAAA-MM-GG, None se vuota. ValueError se non e' una data: si rifiuta prima di scrivere."""
+    if valore is None or valore == "":
+        return None
+    if not isinstance(valore, str):
+        raise ValueError("data non valida")
+    return datetime.strptime(valore.strip(), "%Y-%m-%d").date().isoformat()
+
+
+ERRORE_DATA = "scadenza: serve una data valida nel formato AAAA-MM-GG"
 
 
 def _get_days_threshold(conn):
@@ -472,6 +484,10 @@ def _campi_dieta(data):
 @jwt_required()
 def aggiungi_prodotto():
     data = request.get_json(silent=True) or {}
+    try:
+        data["scadenza"] = _data_iso(data.get("scadenza"))
+    except ValueError:
+        return jsonify({"error": ERRORE_DATA}), 400
     immagine_url = data.get("immagine_url", "")
     quantita = _intero(data.get("quantita", 1), 1, minimo=1)
     ean = data.get("ean", "") or ""
@@ -485,6 +501,7 @@ def aggiungi_prodotto():
     nutriments = json.dumps(data.get("nutriments")) if data.get("nutriments") else None
 
     ricaricato = False
+    foto_superata = ""
     conn = get_db()
     try:
         with conn:
@@ -523,8 +540,13 @@ def aggiungi_prodotto():
             final_url = _handle_immagine(immagine_url, new_id)
             if final_url and (vecchia is None or not vecchia["immagine_url"] or final_url.startswith("/dispensa-images/")):
                 conn.execute("UPDATE prodotti SET immagine_url=? WHERE id=?", (final_url, new_id))
+                precedente = (vecchia["immagine_url"] or "") if vecchia is not None else ""
+                if precedente.startswith("/dispensa-images/") and precedente != final_url:
+                    aggiorna_riferimenti_immagine(conn, precedente, final_url)
+                    foto_superata = precedente
     finally:
         conn.close()
+    delete_image_from_fs(foto_superata)      # solo a scrittura avvenuta
 
     log_movimento(
         nome=data.get("nome", "Prodotto"), tipo="acquisto",
@@ -559,8 +581,14 @@ def aggiorna_prodotto(id):
             return jsonify({"error": "quantita deve essere un intero"}), 400
         if data["quantita"] < 0:
             return jsonify({"error": "quantita non puo' essere negativa"}), 400
+    if "scadenza" in data:
+        try:
+            data["scadenza"] = _data_iso(data["scadenza"])
+        except ValueError:
+            return jsonify({"error": ERRORE_DATA}), 400
 
     p = None
+    foto_superata = ""
     conn = get_db()
     try:
         p = conn.execute("SELECT * FROM prodotti WHERE id=?", (id,)).fetchone()
@@ -572,10 +600,12 @@ def aggiorna_prodotto(id):
             old_url = p["immagine_url"] or ""
             new_url_raw = data.get("immagine_url", "")
             if new_url_raw and new_url_raw.startswith("data:"):
-                # Cancella vecchia se era su FS
-                if old_url and old_url.startswith("/dispensa-images/"):
-                    delete_image_from_fs(old_url)
-                data["immagine_url"] = save_image_to_fs(new_url_raw, id)
+                nuova = save_image_to_fs(new_url_raw, id)
+                if not nuova.startswith("/dispensa-images/"):
+                    return jsonify({"error": "Immagine non valida"}), 400      # la foto di prima resta
+                data["immagine_url"] = nuova
+                if old_url.startswith("/dispensa-images/") and old_url != nuova:
+                    foto_superata = old_url
             # Se new_url è URL normale, lascia stare data come è
 
         fields, values = [], []
@@ -598,6 +628,8 @@ def aggiorna_prodotto(id):
             values.append(id)
             with conn:
                 conn.execute(f"UPDATE prodotti SET {', '.join(fields)} WHERE id=?", values)
+                if foto_superata:
+                    aggiorna_riferimenti_immagine(conn, foto_superata, data["immagine_url"])
                 # ingredienti e giudizio sulla dieta sono del prodotto (EAN), non della singola riga
                 if p["ean"]:
                     for campo in ("ingredienti", "dieta_override"):
@@ -607,6 +639,7 @@ def aggiorna_prodotto(id):
                         conn.execute("UPDATE barcode_cache SET ingredienti=? WHERE ean=?", (values[fields.index("ingredienti=?")], p["ean"]))
     finally:
         conn.close()
+    delete_image_from_fs(foto_superata)      # solo a scrittura avvenuta
 
     if p and "quantita" in data and not skip_log:
         diff = data["quantita"] - p["quantita"]
@@ -630,7 +663,11 @@ def aggiorna_prodotto(id):
         if "quantita" in data and data["quantita"] != p["quantita"]:
             cambiamenti.append(f"Quantità: {p['quantita']} → {data['quantita']}")
         if "scadenza" in data and data["scadenza"] != p["scadenza"]:
-            def fmt(s): return datetime.strptime(s, "%Y-%m-%d").strftime("%d/%m/%Y") if s else "—"
+            def fmt(s):
+                try:
+                    return datetime.strptime(s, "%Y-%m-%d").strftime("%d/%m/%Y") if s else "—"
+                except ValueError:       # data malformata salvata da una versione precedente
+                    return s
             cambiamenti.append(f"Scadenza: {fmt(p['scadenza'])} → {fmt(data['scadenza'])}")
         if "posizione" in data and data["posizione"] != (p["posizione"] or "Dispensa"):
             cambiamenti.append(f"Posizione: {p['posizione'] or 'Dispensa'} → {data['posizione']}")
@@ -646,7 +683,7 @@ def aggiorna_prodotto(id):
 
 
 def _rimuovi_prodotto(id):
-    """Elimina un prodotto registrando il movimento «eliminato» (conta come spreco nelle statistiche)."""
+    """Elimina un prodotto registrando il movimento «eliminato» (nelle statistiche e' spreco se restavano pezzi)."""
     p = None
     conn = get_db()
     try:
@@ -678,6 +715,45 @@ def elimina_prodotto(id):
     return jsonify({"ok": True})
 
 
+def _varia_quantita(id, delta):
+    """Somma delta alla quantita' (mai sotto zero) in una sola transazione: due richieste insieme contano entrambe.
+    Ritorna (prodotto com'era, quantita' nuova) oppure (None, None)."""
+    conn = get_db()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            p = conn.execute("SELECT * FROM prodotti WHERE id=?", (id,)).fetchone()
+            if not p:
+                return None, None
+            nuova = max(0, p["quantita"] + delta)
+            conn.execute("UPDATE prodotti SET quantita=? WHERE id=?", (nuova, id))
+            return p, nuova
+    finally:
+        conn.close()
+
+
+@bp.post("/api/prodotti/<int:id>/variazione")
+@jwt_required()
+def varia_prodotto(id):
+    """Aggiunge o toglie pezzi: {"delta": -1}. Con _skip_log (Annulla) non registra movimenti ne' notifica."""
+    data = request.get_json(silent=True) or {}
+    delta = _intero(data.get("delta"), None, minimo=-999, massimo=999)
+    if not delta:
+        return jsonify({"error": "delta deve essere un intero diverso da zero"}), 400
+    p, nuova = _varia_quantita(id, delta)
+    if not p:
+        return jsonify({"error": "Prodotto non trovato"}), 404
+    fatto = nuova - p["quantita"]
+    if fatto and not data.get("_skip_log"):
+        log_movimento(
+            nome=p["nome"], tipo="acquisto" if fatto > 0 else "consumo", ean=p["ean"] or "", marca=p["marca"] or "",
+            categoria=p["categoria"] or "", quantita=abs(fatto), prezzo=p["prezzo"],
+        )
+        _async(invia_telegram, f"✏️ *Modificato: {md_esc(p['nome'])}*\n\n• Quantità: {p['quantita']} → {nuova}", "modifica")
+    _async(aggiorna_sensori_ha)
+    return jsonify({"ok": True, "id": id, "quantita": nuova, "variazione": fatto})
+
+
 # Azioni per le notifiche con pulsanti dell'app HA (x-api-key o JWT): vedi docs/azioni_notifica_ha.md
 @bp.post("/api/prodotti/<int:id>/consuma")
 @api_key_or_jwt
@@ -685,16 +761,9 @@ def consuma_prodotto(id):
     """Toglie N pezzi (default 1) dalla quantita' e registra il consumo."""
     data = request.get_json(silent=True) or {}
     n = _intero(data.get("quantita", request.args.get("quantita", 1)), 1, minimo=1, massimo=999)
-    conn = get_db()
-    try:
-        p = conn.execute("SELECT * FROM prodotti WHERE id=?", (id,)).fetchone()
-        if not p:
-            return jsonify({"error": "Prodotto non trovato"}), 404
-        nuova = max(0, p["quantita"] - n)
-        with conn:
-            conn.execute("UPDATE prodotti SET quantita=? WHERE id=?", (nuova, id))
-    finally:
-        conn.close()
+    p, nuova = _varia_quantita(id, -n)
+    if not p:
+        return jsonify({"error": "Prodotto non trovato"}), 404
     log_movimento(
         nome=p["nome"], tipo="consumo", ean=p["ean"] or "", marca=p["marca"] or "",
         categoria=p["categoria"] or "", quantita=p["quantita"] - nuova,
@@ -824,6 +893,7 @@ def export_csv():
 @jwt_required()
 def statistiche():
     """Statistiche aggregate con focus anti-spreco e trend temporali."""
+    # Un «eliminato» con zero pezzi e' la pulizia di una riga gia' finita, non uno spreco.
     conn = get_db()
     try:
         oggi = datetime.now().date()
@@ -834,12 +904,12 @@ def statistiche():
         # Totali assoluti
         acquisti = conn.execute("SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='acquisto'").fetchone()["n"]
         consumi = conn.execute("SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='consumo'").fetchone()["n"]
-        eliminati = conn.execute("SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='eliminato'").fetchone()["n"]
+        eliminati = conn.execute("SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='eliminato' AND quantita>0").fetchone()["n"]
         acquisti_mese = conn.execute(
             "SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='acquisto' AND data>=?", (mese_corrente,)
         ).fetchone()["n"]
         eliminati_mese = conn.execute(
-            "SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='eliminato' AND data>=?", (mese_corrente,)
+            "SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='eliminato' AND quantita>0 AND data>=?", (mese_corrente,)
         ).fetchone()["n"]
         consumi_mese = conn.execute(
             "SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='consumo' AND data>=?", (mese_corrente,)
@@ -855,7 +925,7 @@ def statistiche():
             "GROUP BY ean, nome, marca ORDER BY totale DESC LIMIT 5"
         ).fetchall()
         top_sprecati = conn.execute(
-            "SELECT nome, marca, SUM(quantita) as totale FROM storico_movimenti WHERE tipo='eliminato' "
+            "SELECT nome, marca, SUM(quantita) as totale FROM storico_movimenti WHERE tipo='eliminato' AND quantita>0 "
             "GROUP BY ean, nome, marca ORDER BY totale DESC LIMIT 5"
         ).fetchall()
         per_posizione = conn.execute(
@@ -865,7 +935,7 @@ def statistiche():
         # Trend mensile ultimi 6 mesi (per chart line)
         trend_rows = conn.execute(
             "SELECT strftime('%Y-%m', data) as mese, tipo, COUNT(*) as n "
-            "FROM storico_movimenti WHERE data >= ? "
+            "FROM storico_movimenti WHERE data >= ? AND (tipo<>'eliminato' OR quantita>0) "
             "GROUP BY mese, tipo ORDER BY mese ASC",
             (sei_mesi_fa,),
         ).fetchall()
@@ -878,7 +948,7 @@ def statistiche():
 
         # Anti-spreco: % spreco vs consumi totali ultimi 6 mesi
         spreco_6m = conn.execute(
-            "SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='eliminato' AND data>=?", (sei_mesi_fa,)
+            "SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='eliminato' AND quantita>0 AND data>=?", (sei_mesi_fa,)
         ).fetchone()["n"]
         consumo_6m = conn.execute(
             "SELECT COUNT(*) as n FROM storico_movimenti WHERE tipo='consumo' AND data>=?", (sei_mesi_fa,)
@@ -889,7 +959,7 @@ def statistiche():
         # Categoria più sprecata (ultimi 6 mesi)
         top_categorie_sprecate = conn.execute(
             "SELECT categoria, COUNT(*) as n FROM storico_movimenti "
-            "WHERE tipo='eliminato' AND data>=? AND categoria != '' "
+            "WHERE tipo='eliminato' AND quantita>0 AND data>=? AND categoria != '' "
             "GROUP BY categoria ORDER BY n DESC LIMIT 3",
             (sei_mesi_fa,),
         ).fetchall()
@@ -901,7 +971,7 @@ def statistiche():
         ).fetchone()["totale"]
         spreco_mese_eur = conn.execute(
             "SELECT COALESCE(SUM(quantita * prezzo), 0) as totale FROM storico_movimenti "
-            "WHERE tipo='eliminato' AND data>=? AND prezzo IS NOT NULL", (mese_corrente,)
+            "WHERE tipo='eliminato' AND quantita>0 AND data>=? AND prezzo IS NOT NULL", (mese_corrente,)
         ).fetchone()["totale"]
 
         return jsonify({
