@@ -5,6 +5,14 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it/1.0.0/).
 
 ---
 
+## [2.6.4] — 2026-12-28
+
+### Corretto
+- **Scorrimento bloccato sul telefono**: con le versioni recenti di Chrome il dito non faceva scorrere nessuna schermata. Una regola aggiunta nella 2.6.1 per evitare l'aggiornamento involontario tratteneva il gesto in un riquadro che non scorre. Il blocco dell'aggiornamento del browser resta, ma sulla pagina.
+- **Aggiornamento involontario risalendo l'elenco**: «tira per aggiornare» partiva anche a metà elenco. Ora solo quando sei in cima.
+
+---
+
 ## [2.6.3] — 2026-12-28
 
 ### Corretto

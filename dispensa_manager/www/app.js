@@ -1240,8 +1240,7 @@ function initPullToRefresh() {
   document.addEventListener('touchstart', e => {
     const active = document.querySelector('.screen.active');
     if (!active || !PTR_SCREENS.includes(active.id)) return;
-    const scroller = active.querySelector('.content');
-    if (!scroller || scroller.scrollTop > 0) return;
+    if (window.scrollY > 0) return;          // a scorrere e' la pagina: a meta' elenco non si aggiorna
     _ptrStartY = e.touches[0].clientY;
     _ptrActive = true; _ptrCurrent = 0;
   }, { passive: true });
