@@ -35,7 +35,8 @@ input[type="checkbox"] { accent-color: var(--green); width: 20px; height: 20px; 
 .topbar-back { font-size: 15px; color: var(--green); cursor: pointer; padding: 8px 4px; touch-action: manipulation; }
 .topbar-action { font-size: 15px; color: var(--green); cursor: pointer; padding: 8px 4px; font-weight: 500; touch-action: manipulation; }
 
-.content { flex: 1; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; padding: 16px; padding-bottom: calc(var(--safe-bot) + 80px); }
+/* Scorre la pagina, non questo riquadro: con overflow e overscroll-behavior qui Chrome si tiene il gesto e non scorre niente */
+.content { flex: 1; padding: 16px; padding-bottom: calc(var(--safe-bot) + 80px); }
 
 .tab-bar {
   position: fixed; bottom: 0; left: 0; right: 0;

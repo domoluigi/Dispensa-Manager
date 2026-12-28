@@ -11,6 +11,10 @@ const css = fs.readFileSync(path.join(www, 'style.css'), 'utf8');
 let ok = 0, tot = 0;
 function verifica(nome, vero) { tot++; if (vero) ok++; console.log((vero ? 'OK  ' : 'FAIL') + ' | ' + nome); }
 
+// Scorre la pagina: se .content diventa un riquadro di scorrimento, Chrome trattiene il gesto e il telefono resta fermo (2.6.4)
+const regoleContent = [...css.matchAll(/(?:^|[},])\s*\.content\s*\{([^}]*)\}/gm)].map(m => m[1]).join(';');
+verifica('.content non trattiene lo scorrimento', regoleContent.length > 0 && !/overflow|overscroll/.test(regoleContent));
+verifica('«tira per aggiornare» solo in cima alla pagina', /window\.scrollY > 0\) return/.test(js));
 verifica('una sola barra delle schede', (html.match(/class="tab-bar"/g) || []).length === 1);
 
 const barra = (html.match(/<nav class="tab-bar"[\s\S]*?<\/nav>/) || [''])[0];
